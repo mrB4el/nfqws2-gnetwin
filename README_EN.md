@@ -2,6 +2,8 @@
 
 [Русский](README.md) · **English**
 
+[What Gnetwin does and when it helps](ABOUT_EN.md)
+
 Gnetwin is an add-on for an existing nfqws2 installation on a Keenetic router running Entware. It aims to reduce stalls during large TCP downloads from Google CDN servers.
 
 The standalone `install.sh` script installs no packages and leaves `S51nfqws2`, routing, DNS, domain lists, and QUIC settings unchanged. You do not need Git or Python on the router.
@@ -19,6 +21,48 @@ Connect as root over SSH from your LAN. **Installation restarts nfqws2**, so cho
 - **Pin a version:** `main` can change. For a reproducible installation, replace `main` in the URL with a verified commit SHA and review the script before running it.
 
 The command downloads the entire script before executing it. Do not use `curl | sh`: Gnet Guard needs a copy of the installer on disk.
+
+## Before installing: Google Play and YouTube
+
+With the [stock nfqws2-keenetic 1.6.2 configuration](https://github.com/nfqws/nfqws2-keenetic/blob/v1.6.2/etc/nfqws2/nfqws2.conf), you usually only need to check the WAN and device policy. **Do not add the Gnetwin profile by hand.** Before editing a customized setup, back up `nfqws2.conf` and `lists/user.list`. The installer saves the configuration as it stands when you run it, not before your edits.
+
+### 1. Check `/opt/etc/nfqws2/nfqws2.conf`
+
+- Set `ISP_INTERFACE` to your actual WAN, for example `ISP_INTERFACE="eth3"`. Check that `POLICY_NAME` and `POLICY_EXCLUDE` allow nfqws2 to process traffic from the intended device. Do not copy another router’s interface or policy names.
+- Include `443` as a separate entry in `TCP_PORTS` and keep a working TLS profile for that port in `NFQWS_ARGS`. For YouTube over QUIC, also check for `443` in `UDP_PORTS` and `--filter-udp=443` in `NFQWS_ARGS_QUIC`. Keep your other ports and strategies. Gnetwin itself does not require UDP.
+- Keep the stock `zapret-lib.lua`, `zapret-antidpi.lua`, and `zapret-auto.lua` imports and `--blob` definitions in `NFQWS_BASE_ARGS`. If you removed them, restore the block from the configuration for your package version.
+- To make the standard TCP and QUIC profiles read `user.list`, keep the stock `MODE_*` definitions and check the line below. For a manual list without automatic additions, use `$MODE_LIST` instead of `$MODE_AUTO`. In `$MODE_ALL`, you do not need to add domains for inclusion.
+
+```sh
+NFQWS_EXTRA_ARGS="$MODE_AUTO"
+```
+
+### 2. Check `/opt/etc/nfqws2/lists/user.list`
+
+The [stock 1.6.2 list](https://github.com/nfqws/nfqws2-keenetic/blob/v1.6.2/etc/nfqws2/lists/user.list) already includes these entries. If you replaced it, add only missing lines, without `https://`, paths, or `*.`. The first three cover downloads and shared Google services. The rest cover YouTube, video streams, and images.
+
+```text
+gvt1.com
+googleapis.com
+googleusercontent.com
+youtube.com
+youtu.be
+googlevideo.com
+ytimg.com
+ggpht.com
+```
+
+`googleapis.com` covers `play.googleapis.com` and `youtubei.googleapis.com` as well as many other APIs. If you deliberately keep a narrow list, you can specify these two names instead of the parent domain. Check `exclude.list` and `ipset_exclude.list` in the same directory without clearing them. These exclusions apply to the stock profiles and do not override Gnetwin’s separate IP profile.
+
+**Do not add** Gnetwin networks to the general `ipset.list` or duplicate `--lua-init` or `--lua-desync=gnetwin` in `NFQWS_ARGS_CUSTOM`. The installer creates `lists/ipset_google.list`, installs the Lua file, and adds the profile. Editing `user.list` does not expand that IP list.
+
+### 3. Apply changes only if you edited the settings
+
+```sh
+/opt/bin/sh -n /opt/etc/nfqws2/nfqws2.conf && /opt/etc/init.d/S51nfqws2 restart
+```
+
+Make sure the service starts, then run the installation command. Editing `nfqws2.conf` after installation will block automatic removal to protect your changes.
 
 ## Compatibility and limitations
 
