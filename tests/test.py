@@ -29,7 +29,18 @@ with tempfile.TemporaryDirectory() as directory:
     (opt/'var/run/nfqws2.pid').write_text('123\n')
     (opt/'etc/crontab').write_text('* * * * * root run-parts '+str(opt)+'/etc/cron.1min\n')
     exe('bin/id','echo 0')
-    exe('bin/pidof','[ "$1" != opkg ]')
+    exe('bin/pidof','case "$1" in cron) test -f running;; crond|opkg) exit 1;; esac')
+    exe('bin/run-parts','exit 0')
+    exe('bin/opkg',f"""echo "$*" >> events
+[ ! -e offline ] || exit 1
+case "$*" in
+update) exit 0;;
+'install cron') mkdir -p {opt}/etc/cron.1min; cp -p init {opt}/etc/init.d/S10cron;;
+*) exit 1;; esac""")
+    exe('etc/init.d/S10cron','[ "$1" = start ] || exit 1; echo start >> events; touch running')
+    init=opt/'etc/init.d/S10cron'
+    init.rename(top/'init')
+    (opt/'etc/cron.1min').rmdir()
     exe('etc/init.d/S51nfqws2',f"""# NFQWS_ARGS_CUSTOM
 . {conf}
 printf '%s\\000' nfqws2 --qnum=401 $NFQWS_ARGS_CUSTOM > {top}/proc/123/cmdline
@@ -52,9 +63,30 @@ destroy) rm -f set;; esac""")
     rules=top/'rules'
     rules.touch()
     sp.check_call([opt/'etc/init.d/S51nfqws2','restart'],cwd=top)
-    call('check')
+    events=top/'events'
+    call('check',False)
+    assert not events.exists()
+    (top/'offline').touch()
+    call('install',False)
+    assert conf.read_text()==original and not (opt/'etc/gnetwin').exists()
+    (top/'offline').unlink()
+    call('install')
+    assert events.read_text().splitlines()==['update','update','install cron','start']
+    call('uninstall')
+    (top/'running').unlink()
+    events.unlink()
+    call('check',False)
+    assert not events.exists()
     assert conf.read_text()==original
     call('install')
+    assert events.read_text().splitlines()==['start']
+    call('check')
+    cron=opt/'etc/crontab'
+    cron.write_text('# */1 * * * * root '+str(opt)+'/bin/run-parts '+str(opt)+'/etc/cron.1min\n')
+    call('install',False)
+    assert cron.read_text().startswith('#')
+    cron.write_text(cron.read_text()[2:])
+    call('check')
     assert '--new --filter-tcp=80' in conf.read_text()
     assert '--connbytes 16:' in rules.read_text()
     call('install')
@@ -75,4 +107,5 @@ destroy) rm -f set;; esac""")
     (top/'fail').touch()
     call('install',False)
     assert conf.read_text()==original
-    print('PASS: check, install, repeat, recovery, status, uninstall, rollback')
+    assert events.read_text().splitlines()==['start']
+    print('PASS: cron bootstrap, offline, start, crontab, check, install, repeat, recovery, status, uninstall, rollback')

@@ -6,9 +6,13 @@
 
 Gnetwin is an add-on for an existing nfqws2 installation on a Keenetic router running Entware. It aims to reduce stalls during large TCP downloads from Google CDN servers.
 
-The standalone `install.sh` script installs no packages and leaves `S51nfqws2`, routing, DNS, domain lists, and QUIC settings unchanged. You do not need Git or Python on the router.
+The standalone `install.sh` script leaves `S51nfqws2`, routing, DNS, domain lists, and QUIC settings unchanged. You do not need Git or Python on the router.
 
 ## Install with one command
+
+If `/opt/etc/init.d/S10cron` is missing, `install` runs `opkg update` and `opkg install cron`. It starts Entware cron if stopped, enabling other scheduled jobs too. Package installation requires access to the Entware feeds. Neither rollback nor uninstall stops cron or removes the package.
+
+`check` only inspects dependencies. If it reports missing or stopped cron, run `install`. If `/opt/etc/crontab` lacks an active `* * * * * root /opt/bin/run-parts /opt/etc/cron.1min` entry (`*/1` also works in the first field), review the schedule manually. The installer does not overwrite crontab or replace `ipset` or `iptables`.
 
 Connect as root over SSH from your LAN. **Installation restarts nfqws2**, so choose a time when a brief interruption is acceptable. The router needs `mktemp` and `curl` with a trusted CA bundle.
 

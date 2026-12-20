@@ -96,15 +96,41 @@ render(){
     } { print }
     END { if (!seen) print "NFQWS_ARGS_CUSTOM=\"" p "\"" }' "$C"
 }
+cron_ready(){
+    cron_init=/opt/etc/init.d/S10cron
+    if [ ! -x "$cron_init" ]; then
+        [ "$action" = install ] || fail 'Entware cron missing: run install or opkg install cron'
+        command -v opkg >/dev/null || fail 'Entware opkg missing; cannot install cron'
+        echo 'Installing Entware cron for Gnet Guard...'
+        (umask 022; opkg update) || fail 'opkg update failed; check Entware feeds and connectivity'
+        (umask 022; opkg install cron) || fail 'opkg install cron failed; check Entware package conflicts'
+        [ -x "$cron_init" ] || fail 'Missing executable /opt/etc/init.d/S10cron after opkg install cron'
+    fi
+    [ -d /opt/etc/cron.1min ] || fail 'Missing directory /opt/etc/cron.1min; check Entware cron installation'
+    [ -x /opt/bin/run-parts ] || fail 'Missing /opt/bin/run-parts; check Entware cron installation'
+    [ -r /opt/etc/crontab ] && awk '
+        ($1=="*" || $1=="*/1") && $2=="*" && $3=="*" && $4=="*" && $5=="*" && $6=="root" &&
+        ($7=="run-parts" || $7=="/opt/bin/run-parts") && ($8=="/opt/etc/cron.1min" || $8=="/opt/etc/cron.1min/") { found=1 }
+        END { exit !found }' /opt/etc/crontab || fail 'Missing minute job in /opt/etc/crontab: * * * * * root /opt/bin/run-parts /opt/etc/cron.1min'
+    if ! pidof cron >/dev/null 2>&1; then
+        [ "$action" = install ] || fail 'Entware cron stopped: /opt/etc/init.d/S10cron start'
+        echo 'Starting Entware cron...'
+        (umask 022; "$cron_init" start) || fail 'S10cron start failed; check Entware logs'
+        pidof cron >/dev/null 2>&1 || sleep 1
+        pidof cron >/dev/null 2>&1 || fail 'cron not running; check ENABLED in /opt/etc/init.d/S10cron'
+    fi
+}
 preflight(){
-    for cmd in iptables ipset sha256sum awk grep tr pidof; do command -v "$cmd" >/dev/null || fail "$cmd required"; done
+    for cmd in iptables ipset sha256sum awk grep tr pidof cp mv rm chmod cat date sleep; do
+        command -v "$cmd" >/dev/null || fail "Missing command: $cmd (check Entware and PATH)"
+    done
     [ -x "$I" ] && [ -f "$C" ] && [ ! -L "$C" ] && grep -q NFQWS_ARGS_CUSTOM "$I" || fail 'Unsupported init/config'
-    [ -d /opt/etc/cron.1min ] && grep -q 'run-parts.*cron.1min' /opt/etc/crontab && (pidof cron || pidof crond) >/dev/null || fail 'Entware cron.1min required'
     for f in "$D" "$G" "$L" "$A" /opt/etc/cron.1min/gnet-guard /opt/etc/gnet/fw; do free "$f"; done
     if grep -q gnetwin "$C" || ipset list "$S" >/dev/null 2>&1; then fail 'Existing Gnetwin or ipset'; fi
     active && detect || fail 'Need one active compatible IPv4 TCP/443 queue and LAN'
     render >/dev/null || fail 'Unsupported NFQWS_ARGS_CUSTOM'
     /opt/bin/sh -n "$C"
+    cron_ready
     echo "WAN=$W LAN=$LAN queue=$Q first=$B"
 }
 restore(){
@@ -131,6 +157,7 @@ finish(){
 main(){
     [ "$(id -u)" = 0 ] || fail 'Run as root on Keenetic/Entware'
     action=${1:-install}
+    if [ "$action" = install ]; then [ -f "$0" ] || fail "Save installer to disk first"; fi
     lock=/tmp/gnetwin.lock
     mkdir "$lock" || fail 'Busy'
     trap finish EXIT
@@ -147,6 +174,7 @@ main(){
             *) fail 'Unknown action';;
         esac
         ready || fail 'Profile or queue changed'
+        case $action in install|check) cron_ready;; esac
         case $action in guard|install) ensure;; *) rules check || fail 'Rules missing';; esac
         for n in $nets; do ipset test "$S" "$n" >/dev/null 2>&1 || fail "Missing $n"; done
         [ "$action" = guard ] || echo "Gnetwin OK: $W $LAN queue=$Q TCP $B+"
@@ -154,7 +182,6 @@ main(){
     fi
     case $action in check|install) preflight;; *) fail 'Not installed';; esac
     [ "$action" != check ] || return 0
-    [ -f "$0" ] || fail "Save installer to disk first"
     mkdir -m 700 "$D"
     cp -p "$C" "$D/original"
     echo "$W $Q $B" > "$D/expected"
